@@ -32,6 +32,14 @@ export function speedToWeight(speed) {
   return Math.max(0, Math.min(1, 0.65 + 0.35 * t));
 }
 
+export function estimateHogSplitSec(weight, iceMuMult = 1.0) {
+  const v0 = weightToSpeed(weight);
+  // Real WCF curling hog-to-hog timing runs ~14.2s for button draws down to ~8.2s for peels
+  const norm = (v0 - PHYSICS.MIN_SPEED) / (PHYSICS.MAX_SPEED - PHYSICS.MIN_SPEED);
+  const raw = 16.4 - norm * 8.2 + (iceMuMult - 1.0) * 3.0;
+  return Math.max(7.8, Math.min(17.5, raw));
+}
+
 export function createStone({ id, team, x, y, vx = 0, vy = 0, omega = 0, active = true }) {
   return {
     id,
@@ -105,6 +113,7 @@ export function stepPhysics(stones, iceField, options = {}) {
   const sweepMode = options.sweepMode ?? 'carry';
   const iceMuMult = options.iceMuMult ?? 1.0;
   const iceCurlMult = options.iceCurlMult ?? 1.0;
+  const sunBands = options.sunBands ?? null;
   const recordVisual = options.recordVisual ?? false;
   const collisions = [];
   const removals = [];
@@ -136,9 +145,18 @@ export function stepPhysics(stones, iceField, options = {}) {
       ? iceField.getSurfaceFactors(s.x, s.y, isSweptStone ? sweepIntensity : 0, sweepMode)
       : { dragMult: 1, curlMult: 1, glaze: 0 };
 
-    // Stribeck-like pebble friction: slightly higher grip as velocity falls near stopping
+    // Stribeck-like pebble friction + optional warm skylight sunband glide bonus
+    let sunGlideMult = 1.0;
+    if (sunBands && sunBands.length) {
+      for (const band of sunBands) {
+        if (s.x >= band.x0 && s.x <= band.x1) {
+          sunGlideMult = 1 - band.glideBonus;
+          break;
+        }
+      }
+    }
     const lowSpeedTerm = PHYSICS.MU_LOW_SPEED_BOOST / (1 + (speed / PHYSICS.MU_LOW_SPEED_SCALE) ** 2);
-    const mu = PHYSICS.MU_BASE * iceMuMult * (1 + lowSpeedTerm) * surface.dragMult;
+    const mu = PHYSICS.MU_BASE * iceMuMult * sunGlideMult * (1 + lowSpeedTerm) * surface.dragMult;
     const decel = mu * PHYSICS.GRAVITY;
 
     // Asymmetric curl perpendicular to motion: (+dirY -> right for +omega when moving +X)
@@ -365,35 +383,75 @@ export function predictAimPaths({
  * Predict remaining trajectory from an active moving stone's current state:
  * compares coasting unswept vs active carry/carve sweeping for live HUD & ice bend visuals.
  */
-export function predictLiveFinish(activeStone, allStones, iceField, iceMuMult = 1.0, iceCurlMult = 1.0, sweepIntensity = 0, sweepMode = 'carry') {
+export function predictLiveFinish(
+  activeStone,
+  allStones,
+  iceField,
+  iceMuMult = 1.0,
+  iceCurlMult = 1.0,
+  sweepIntensity = 0,
+  sweepMode = 'carry',
+  sunBands = null,
+) {
   if (!activeStone || !activeStone.active || !activeStone.moving) return null;
 
   function traceFromCurrent(swLevel, swMode) {
-    const stone = { ...activeStone, path: [] };
+    const simStones = cloneStones(allStones);
+    const stone = simStones.find((s) => s.id === activeStone.id);
+    if (!stone) return null;
     const simField = iceField ? iceField.cloneForRollout() : null;
     const pts = [{ x: stone.x, y: stone.y }];
     let steps = 0;
     while (steps < 900) {
       steps++;
-      stepPhysics([stone], simField, {
+      const res = stepPhysics(simStones, simField, {
         dt: PHYSICS.DT,
         shooterId: stone.id,
-        sweepIntensity: swLevel,
+        sweepIntensity: !stone.hitAny ? swLevel : 0,
         sweepMode: swMode,
         iceMuMult,
         iceCurlMult,
+        sunBands,
         recordVisual: false,
       });
-      if (steps % 5 === 0 || !stone.moving || !stone.active) {
+      if (steps % 5 === 0 || !res.anyMoving || !stone.active) {
         pts.push({ x: stone.x, y: stone.y });
       }
-      if (!stone.active || !stone.moving) break;
+      if (!res.anyMoving) break;
     }
-    return { points: pts, endX: stone.x, endY: stone.y, active: stone.active };
+
+    // Compute exact projected house scoring for this stopping outcome
+    const inHouse = [];
+    for (const s of simStones) {
+      if (!s.active) continue;
+      if (s.id === stone.id && !s.crossedHog && !s.hitAny) continue;
+      const d = Math.hypot(s.x - SHEET.TEE_X, s.y - SHEET.TEE_Y);
+      if (d <= SHEET.R_12 + SHEET.STONE_R) inHouse.push({ team: s.team, dist: d });
+    }
+    inHouse.sort((a, b) => a.dist - b.dist);
+    let scoringTeam = null;
+    let points = 0;
+    if (inHouse.length > 0) {
+      scoringTeam = inHouse[0].team;
+      const oppFirst = inHouse.find((h) => h.team !== scoringTeam);
+      const cut = oppFirst ? oppFirst.dist : Infinity;
+      points = inHouse.filter((h) => h.team === scoringTeam && h.dist < cut).length;
+    }
+
+    return {
+      points: pts,
+      endX: stone.x,
+      endY: stone.y,
+      active: stone.active,
+      scoringTeam,
+      scorePoints: points,
+    };
   }
 
   const coast = traceFromCurrent(0, 'carry');
   const active = sweepIntensity > 0.05 ? traceFromCurrent(sweepIntensity, sweepMode) : coast;
+  if (!coast || !active) return null;
+
   return {
     coast,
     active,

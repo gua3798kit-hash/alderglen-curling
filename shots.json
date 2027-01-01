@@ -1,6 +1,6 @@
 [
   { "name": "1-cover.jpg", "query": "?shot=cover&seed=1" },
-  { "name": "2-sweep-bend.jpg", "query": "?shot=sweep&seed=2" },
-  { "name": "3-takeout-clash.jpg", "query": "?shot=takeout&seed=3" },
-  { "name": "4-end-scoring.jpg", "query": "?shot=scoring&seed=4" }
+  { "name": "2-takeout-clash.jpg", "query": "?shot=takeout&seed=2" },
+  { "name": "3-tactical-aim.jpg", "query": "?shot=aim&seed=3" },
+  { "name": "4-bonspiel-victory.jpg", "query": "?shot=victory&seed=4" }
 ]

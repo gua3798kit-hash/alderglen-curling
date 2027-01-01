@@ -231,12 +231,24 @@ function generateCandidates(stones, team, match, iceField, iceMuMult = 1.0, iceC
 }
 
 /**
- * Choose the optimal shot for `team` via deterministic physics rollouts + skill jitter.
+ * Choose the optimal shot for `team` via deterministic physics rollouts + rival personality + skill jitter.
  */
-export function chooseAiShot({ stones, iceField, team, match, iceMuMult = 1.0, iceCurlMult = 1.0, rng = Math.random }) {
+export function chooseAiShot({
+  stones,
+  iceField,
+  team,
+  match,
+  iceMuMult = 1.0,
+  iceCurlMult = 1.0,
+  style = null,
+  rng = Math.random,
+}) {
   const level = AI_LEVELS[match.aiLevel] ?? AI_LEVELS.provincial;
   const preShot = capturePreShotState(stones, team, match.shotsPlayedInEnd, match.fgzStones);
   const candidates = generateCandidates(stones, team, match, iceField, iceMuMult, iceCurlMult);
+  const drawBias = style?.drawBias ?? 1.0;
+  const takeoutBias = style?.takeoutBias ?? 1.0;
+  const guardBias = style?.guardBias ?? 1.0;
 
   let best = candidates[0];
   let bestScore = -Infinity;
@@ -260,12 +272,16 @@ export function chooseAiShot({ stones, iceField, team, match, iceMuMult = 1.0, i
 
     let score = scoreBoardPosition(ruled.stones, team, match);
 
-    // Reward clean collision when executing a takeout or peel
-    if ((cand.type === 'takeout' || cand.type === 'double' || cand.type === 'peel') && sim.collisions > 0) {
-      score += 1.5;
+    // Apply rival skip personality tendencies
+    if (cand.type === 'draw' || cand.type === 'comearound' || cand.type === 'freeze') {
+      score += (drawBias - 1) * 10;
+    } else if (cand.type === 'takeout' || cand.type === 'double' || cand.type === 'peel') {
+      score += (takeoutBias - 1) * 10;
+      if (sim.collisions > 0) score += 1.6;
+    } else if (cand.type === 'guard') {
+      score += (guardBias - 1) * 10;
     }
 
-    // Tiny deterministic tiebreak bias toward draws near button on empty sheet
     if (stones.filter((s) => s.active).length === 0 && cand.type === 'guard' && match.hammer !== team) {
       score += 3.5;
     }
@@ -276,7 +292,6 @@ export function chooseAiShot({ stones, iceField, team, match, iceMuMult = 1.0, i
     }
   }
 
-  // Apply realistic humanlike execution variance scaled by difficulty tier
   const gauss = () => ((rng() + rng() + rng()) / 3 - 0.5) * 2;
   const finalAngle = Math.max(
     -PHYSICS.MAX_AIM_ANGLE,
@@ -293,6 +308,59 @@ export function chooseAiShot({ stones, iceField, team, match, iceMuMult = 1.0, i
     plannedSweep: best.sweepPlan * level.sweepSkill,
     targetX: best.type === 'guard' ? SHEET.FAR_HOG_X + 1.65 : SHEET.TEE_X,
   };
+}
+
+/**
+ * Compute two distinct tactical recommendations for the human player's Skip Advisor ([Z] and [X]):
+ * Plan A: highest-scoring aggressive/positional play; Plan B: distinct alternative archetype (e.g. Draw vs Takeout).
+ */
+export function computeSkipAdvice({ stones, iceField, team, match, iceMuMult = 1.0, iceCurlMult = 1.0 }) {
+  const preShot = capturePreShotState(stones, team, match.shotsPlayedInEnd, match.fgzStones);
+  const candidates = generateCandidates(stones, team, match, iceField, iceMuMult, iceCurlMult);
+  const evaluated = [];
+
+  for (const cand of candidates) {
+    const sim = simulateFullShot({
+      stones,
+      iceField,
+      team,
+      stoneId: 9100,
+      aimAngle: cand.aimAngle,
+      weight: cand.weight,
+      turn: cand.turn,
+      sweepPlan: cand.sweepPlan,
+      iceMuMult,
+      iceCurlMult,
+    });
+    const ruled = enforcePostShotRules(preShot, sim.stones, 9100);
+    if (ruled.fgzViolation || ruled.hogViolation) continue;
+    const score = scoreBoardPosition(ruled.stones, team, match);
+    const house = evaluateHouse(ruled.stones);
+    const outcomeText =
+      house.scoringTeam === team
+        ? `SIT +${house.points}`
+        : house.scoringTeam
+          ? `LIMIT TO ${house.points}`
+          : 'BLANK / GUARD';
+    const isHit = cand.type === 'takeout' || cand.type === 'double' || cand.type === 'peel';
+    evaluated.push({
+      ...cand,
+      score,
+      outcomeText,
+      family: isHit ? 'hit' : cand.type === 'guard' ? 'guard' : 'draw',
+      confidence: isHit ? (cand.type === 'double' ? 7 : 8) : cand.type === 'comearound' ? 8 : 9,
+    });
+  }
+
+  evaluated.sort((a, b) => b.score - a.score);
+  const primary = evaluated[0] ?? null;
+  const secondary =
+    evaluated.find((e) => primary && e.family !== primary.family) ??
+    evaluated.find((e) => primary && e.label !== primary.label) ??
+    evaluated[1] ??
+    null;
+
+  return [primary, secondary].filter(Boolean);
 }
 
 /**

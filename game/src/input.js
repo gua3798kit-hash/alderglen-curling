@@ -1,8 +1,9 @@
-// Unified Mouse & Keyboard controller for Alderglen Pavilion:
-// - Click/drag on Main Sheet OR House Zoom Loupe to aim the Skip's broom
-// - Drag-and-release OR Enter/Button to deliver; Right-click or Q/E toggles In-Turn/Out-Turn
-// - Keys 1-5 select shot weight presets; Arrows/WASD/Wheel fine-tune aim & weight
-// - Hold Space / Left-Click during slide for Carry Sweep; Shift / Right-Click for Carve Curl
+// Unified Mouse & Keyboard controller for Alderglen Pavilion v2:
+// - Click/drag anywhere on the full-width sheet or House Zoom view to place the Skip's broom
+// - [Q/E] or Right-Click toggles Out-Turn / In-Turn; [1-5] or Wheel adjusts shot weight
+// - [Z/X] snaps aim to Skip's Two-Plan Tactical Advisor calls
+// - [C] toggles Full Sheet <-> House Zoom camera; [V] triggers Instant Shot Replay
+// - [R] retries active Last-Stone Puzzle instantly; [Space/Click] Carry Sweep, [Shift/RMB] Carve Curl
 
 import { SHEET, PHYSICS, WEIGHT_ZONES } from './config.js';
 import { solveDrawToPoint } from './physics.js';
@@ -17,7 +18,6 @@ export class InputController {
     this.pointerSweepCarry = false;
     this.pointerSweepCarve = false;
     this.draggingAim = false;
-    this.dragStartPx = null;
 
     this.bindEvents();
   }
@@ -40,10 +40,13 @@ export class InputController {
     const clampedX = Math.max(SHEET.FAR_HOG_X + 0.45, Math.min(SHEET.BACK_LINE_X - 0.1, wx));
     const clampedY = Math.max(-SHEET.HALF_WIDTH + 0.35, Math.min(SHEET.HALF_WIDTH - 0.35, wy));
 
-    // If the player already chose Takeout / Peel weight (>= 0.72), preserve heavy weight and aim cleanly at target!
+    // Preserve heavy takeout/peel velocity when player explicitly selected >= 0.72 weight
     if (currentWeight >= 0.72 || !adjustWeight) {
       const dx = Math.max(4.0, clampedX - SHEET.RELEASE_X);
-      const curlComp = (state.aim.turn >= 0 ? 1 : -1) * (currentWeight > 0.85 ? 0.16 : 0.30) * Math.pow(dx / (SHEET.TEE_X - SHEET.RELEASE_X), 1.25);
+      const curlComp =
+        (state.aim.turn >= 0 ? 1 : -1) *
+        (currentWeight > 0.85 ? 0.16 : 0.30) *
+        Math.pow(dx / (SHEET.TEE_X - SHEET.RELEASE_X), 1.25);
       const angle = Math.max(-PHYSICS.MAX_AIM_ANGLE, Math.min(PHYSICS.MAX_AIM_ANGLE, Math.atan2(clampedY - curlComp, dx)));
       this.cb.onUpdateAim({ aimAngle: angle });
       return;
@@ -60,6 +63,7 @@ export class InputController {
     this.canvas.addEventListener('pointerdown', (e) => {
       this.cb.onUserInteract();
       const state = this.cb.getState();
+      if (state.menuOverlayOpen) return;
 
       if (state.phase === 'DELIVER' && state.isHumanControlling) {
         if (e.button === 2) {
@@ -79,7 +83,6 @@ export class InputController {
         const world = this.renderer.pxToWorld(px.x, px.y);
         if (world) {
           this.draggingAim = true;
-          this.dragStartPx = px;
           this.aimTowardWorld(world.x, world.y, true);
           this.canvas.setPointerCapture?.(e.pointerId);
         }
@@ -103,14 +106,14 @@ export class InputController {
     window.addEventListener('pointerup', endPointer);
     this.canvas.addEventListener('pointercancel', endPointer);
 
-    // Mouse wheel smoothly adjusts shot weight during AIM
+    // Mouse wheel fine-tunes delivery weight during AIM
     this.canvas.addEventListener(
       'wheel',
       (e) => {
         const state = this.cb.getState();
-        if (state.phase !== 'AIM' || !state.isHumanControlling) return;
+        if (state.phase !== 'AIM' || !state.isHumanControlling || state.menuOverlayOpen) return;
         e.preventDefault();
-        const delta = e.deltaY < 0 ? 0.025 : -0.025;
+        const delta = e.deltaY < 0 ? 0.024 : -0.024;
         this.cb.onUpdateAim({ weight: Math.max(0.10, Math.min(1.0, state.aim.weight + delta)) });
       },
       { passive: false },
@@ -122,12 +125,39 @@ export class InputController {
       this.keys.add(code);
 
       const state = this.cb.getState();
+
+      if (code === 'Escape') {
+        this.cb.onEscape();
+        return;
+      }
       if (code === 'KeyM') {
         this.cb.onToggleMute();
         return;
       }
       if (code === 'KeyH') {
         this.cb.onToggleHelp();
+        return;
+      }
+
+      if (state.menuOverlayOpen) {
+        if (state.phase === 'TITLE' && (code === 'Enter' || code === 'Space') && this.cb.getActiveMenuTab() === 'match') {
+          e.preventDefault();
+          document.getElementById('btn-start-match')?.click();
+        }
+        return;
+      }
+
+      if (code === 'KeyC') {
+        this.cb.onToggleCamera();
+        return;
+      }
+      if (code === 'KeyV') {
+        this.cb.onStartReplay();
+        return;
+      }
+      if (code === 'KeyR' && state.puzzle && (state.phase === 'AIM' || state.phase === 'DELIVER' || state.phase === 'PUZZLE_RESULT')) {
+        e.preventDefault();
+        this.cb.onRetryPuzzle();
         return;
       }
 
@@ -141,6 +171,15 @@ export class InputController {
         this.cb.onRematch();
         return;
       }
+      if (state.phase === 'PUZZLE_RESULT' && (code === 'Space' || code === 'Enter')) {
+        e.preventDefault();
+        if (state.lastPuzzleResult?.solved) {
+          this.cb.onNextPuzzle();
+        } else {
+          this.cb.onRetryPuzzle();
+        }
+        return;
+      }
       if (state.phase === 'TITLE' && (code === 'Space' || code === 'Enter')) {
         e.preventDefault();
         document.getElementById('btn-start-match')?.click();
@@ -152,6 +191,10 @@ export class InputController {
           this.cb.onSetTurn(-1);
         } else if (code === 'KeyE') {
           this.cb.onSetTurn(1);
+        } else if (code === 'KeyZ') {
+          this.cb.onApplyAdvice(0);
+        } else if (code === 'KeyX') {
+          this.cb.onApplyAdvice(1);
         } else if (code === 'Enter' || code === 'Space') {
           e.preventDefault();
           this.cb.onDeliver();
@@ -173,7 +216,7 @@ export class InputController {
 
   /** Per-frame continuous keyboard aiming adjustment & sweep intent query. */
   pollFrame(dt, state) {
-    if (state.phase === 'AIM' && state.isHumanControlling) {
+    if (state.phase === 'AIM' && state.isHumanControlling && !state.menuOverlayOpen) {
       let dAngle = 0;
       let dWeight = 0;
       if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) dAngle -= 0.14 * dt;
