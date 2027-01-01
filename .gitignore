@@ -1,0 +1,5 @@
+out/
+*.tar.gz
+*.bundle
+.DS_Store
+Thumbs.db

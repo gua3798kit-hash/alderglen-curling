@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alderglen Pavilion — Sunlit Alpine Curling</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%238c99a6' stroke='%23232e38' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23cc3139'/%3E%3Crect x='14' y='13' width='12' height='6' rx='3' fill='%23ffd147'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles/rink.css" />
+</head>
+<body>
+  <main id="app-shell">
+    <!-- Top Club Hang-Board Scoreboard (82px) -->
+    <header id="top-scoreboard">
+      <div class="brand-block">
+        <div class="brand-title">ALDERGLEN PAVILION</div>
+        <div class="brand-sub">
+          <span id="end-badge" class="pill-gold">END 1 / 4</span>
+          <span id="hammer-badge" class="pill-hammer" data-team="red">HAMMER: RED</span>
+        </div>
+      </div>
+
+      <section id="score-grid" class="score-grid" aria-label="End-by-end scoreboard"></section>
+
+      <div class="racks-and-tools">
+        <div class="stone-racks-box" title="Remaining stones in current end">
+          <div class="rack-row"><span class="rack-lbl red">RED</span><div id="red-racks" class="rack-dots"></div></div>
+          <div class="rack-row"><span class="rack-lbl yellow">YEL</span><div id="yellow-racks" class="rack-dots"></div></div>
+        </div>
+        <div class="tool-btns">
+          <button id="btn-mode" class="tool-btn" type="button" title="Cycle AI difficulty or 2P Local">VS PROVINCIAL</button>
+          <button id="btn-ice" class="tool-btn" type="button" title="Cycle ice pebble speed & curl">CLUB PEBBLE</button>
+          <button id="btn-mute" class="tool-btn" type="button" title="Mute / Unmute WebAudio (M)">SFX ON</button>
+          <button id="btn-help" class="tool-btn" type="button" title="Controls & Curling Rules (H)">RULES</button>
+          <button id="btn-new-match" class="tool-btn accent" type="button" title="Match Setup">NEW</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Full 1280x720 Canvas Stage (Main Top-Down Sheet + 2.0x House Zoom Loupe + Telemetry) -->
+    <canvas id="rink-canvas" width="1280" height="720" aria-label="Alderglen Pavilion top-down curling rink"></canvas>
+
+    <!-- Floating Toast Notice for Hog Line / Free Guard Zone / Ice Change -->
+    <div id="toast-banner" class="toast-banner hidden" role="status"></div>
+
+    <!-- Bottom Tactile Delivery Console (112px) -->
+    <footer id="delivery-console">
+      <!-- Shot Weight Gauge & Presets -->
+      <div class="console-section weight-section">
+        <div class="section-top">
+          <span class="sec-label">WEIGHT &amp; SPEED</span>
+          <span id="weight-readout" class="sec-value">BUTTON · 50% (5.0 m/s)</span>
+        </div>
+        <div class="weight-bar-wrap">
+          <div id="weight-fill" class="weight-fill"></div>
+          <input id="weight-slider" type="range" min="10" max="100" value="50" aria-label="Delivery weight" />
+        </div>
+        <div id="weight-presets" class="preset-row">
+          <button type="button" data-weight="0.22">[1] GUARD</button>
+          <button type="button" data-weight="0.37">[2] TOP 12</button>
+          <button type="button" data-weight="0.50" class="active">[3] BUTTON</button>
+          <button type="button" data-weight="0.80">[4] TAKEOUT</button>
+          <button type="button" data-weight="0.96">[5] PEEL</button>
+        </div>
+      </div>
+
+      <!-- Handle Curl Turn Dial -->
+      <div class="console-section turn-section">
+        <div class="section-top">
+          <span class="sec-label">HANDLE TURN</span>
+          <span class="sec-hint">[Q / E / RMB]</span>
+        </div>
+        <div class="turn-toggle">
+          <button id="btn-out-turn" type="button" class="turn-btn">↺ OUT-TURN<small>Curls Up</small></button>
+          <button id="btn-in-turn" type="button" class="turn-btn active">↻ IN-TURN<small>Curls Down</small></button>
+        </div>
+      </div>
+
+      <!-- Directional Broom Sweeping Console -->
+      <div class="console-section sweep-section">
+        <div class="section-top">
+          <span class="sec-label">DIRECTIONAL SWEEP</span>
+          <span class="sec-hint">BREATH <strong id="stamina-val">100%</strong></span>
+        </div>
+        <div class="stamina-track"><div id="stamina-fill" class="stamina-fill"></div></div>
+        <div class="sweep-btns">
+          <button id="btn-carry-sweep" type="button" class="sweep-btn carry" disabled>
+            CARRY LINE <small>[SPACE / CLICK]</small>
+          </button>
+          <button id="btn-carve-sweep" type="button" class="sweep-btn carve" disabled>
+            CARVE CURL <small>[SHIFT / RMB]</small>
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary Deliver CTA -->
+      <div class="console-section deliver-section">
+        <button id="btn-deliver" type="button" class="deliver-btn" data-team="red">THROW RED [ENTER]</button>
+      </div>
+    </footer>
+
+    <!-- Match Setup / Title Overlay -->
+    <div id="title-overlay" class="modal-backdrop">
+      <div class="modal-card title-card">
+        <div class="card-crest">EST. 1924 · SUNLIT ALPINE SHEET A</div>
+        <h1>ALDERGLEN PAVILION</h1>
+        <p class="card-lead">
+          Tactical top-down curling with persistent swept glaze lanes, directional Carry &amp; Carve brushing,
+          Free Guard Zone enforcement, hammer strategy, and a physics-rollout AI Skip.
+        </p>
+
+        <div class="setup-grid">
+          <div class="setup-group">
+            <div class="group-lbl">MATCH FORMAT</div>
+            <label class="opt-pill"><input type="radio" name="preset" value="club" checked /><span>Club · 4 Ends</span></label>
+            <label class="opt-pill"><input type="radio" name="preset" value="blitz" /><span>Blitz · 2 Ends</span></label>
+            <label class="opt-pill"><input type="radio" name="preset" value="championship" /><span>Bonspiel · 6 Ends</span></label>
+          </div>
+
+          <div class="setup-group">
+            <div class="group-lbl">OPPONENT</div>
+            <label class="opt-pill"><input type="radio" name="playmode" value="ai" checked /><span>1P vs AI Skip</span></label>
+            <label class="opt-pill"><input type="radio" name="playmode" value="pvp" /><span>2P Pass &amp; Play</span></label>
+          </div>
+
+          <div class="setup-group">
+            <div class="group-lbl">AI SKIP STRENGTH</div>
+            <label class="opt-pill"><input type="radio" name="ailevel" value="club" /><span>Club</span></label>
+            <label class="opt-pill"><input type="radio" name="ailevel" value="provincial" checked /><span>Provincial</span></label>
+            <label class="opt-pill"><input type="radio" name="ailevel" value="championship" /><span>Grand Slam</span></label>
+          </div>
+
+          <div class="setup-group">
+            <div class="group-lbl">ICE CONDITION</div>
+            <label class="opt-pill"><input type="radio" name="icesurf" value="club" checked /><span>Club Pebble</span></label>
+            <label class="opt-pill"><input type="radio" name="icesurf" value="fast" /><span>Keen Glacial</span></label>
+            <label class="opt-pill"><input type="radio" name="icesurf" value="swingy" /><span>Heavy Curl</span></label>
+          </div>
+        </div>
+
+        <button id="btn-start-match" type="button" class="primary-cta">STEP ONTO THE ICE [ENTER]</button>
+      </div>
+    </div>
+
+    <!-- Compact Off-Center End / Match Scoring Summary Card (keeps house & caliper rings completely visible!) -->
+    <div id="end-overlay" class="end-summary-card hidden" role="dialog" aria-label="End scoring summary">
+      <div class="end-card-head">
+        <h2 id="end-overlay-title">END 1 · RED SCORES +2</h2>
+        <p id="end-overlay-sub">Hammer passes to Yellow</p>
+      </div>
+      <div id="end-overlay-body" class="meas-list"></div>
+      <div class="end-card-actions">
+        <button id="btn-next-end" type="button" class="primary-cta small">NEXT END [SPACE]</button>
+        <button id="btn-rematch" type="button" class="primary-cta small hidden">PLAY REMATCH [ENTER]</button>
+      </div>
+    </div>
+
+    <!-- Rules & Controls Quick Reference -->
+    <div id="help-overlay" class="modal-backdrop hidden">
+      <div class="modal-card help-card">
+        <h2>CONTROLS &amp; CURLING RULES</h2>
+        <ul class="rules-list">
+          <li><strong>Aim &amp; Weight:</strong> Click or drag anywhere on the main sheet or 2.0× House Zoom to place the Skip's broom, or use <code>←/→</code>, <code>↑/↓</code>, scroll wheel, or presets <code>1–5</code>.</li>
+          <li><strong>Curl Handle:</strong> Toggle <strong>In-Turn (↻)</strong> or <strong>Out-Turn (↺)</strong> with <code>Q / E</code> or Right-Click to hook around guards.</li>
+          <li><strong>Directional Sweeping:</strong> Hold <code>Space</code> / Left-Click for <strong>Carry Line</strong> (+carry, straighter) or <code>Shift</code> / Right-Click for <strong>Carve Curl</strong> (+sharper break). Swept tracks stay polished as fast glaze lanes for the whole end!</li>
+          <li><strong>Free Guard Zone &amp; Hammer:</strong> Opponent guards in the shaded zone cannot be knocked out during the opening stones. Only the team closest to the button scores (1 point per stone closer than opponent's nearest); the scoring team yields Hammer.</li>
+        </ul>
+        <button id="btn-close-help" type="button" class="primary-cta small">BACK TO SHEET</button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
